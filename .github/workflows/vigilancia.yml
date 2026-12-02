@@ -1,0 +1,75 @@
+# Cada 30 minutos, desde los servidores de GitHub (fuera de España, así que los bloqueos del fútbol no cuentan):
+# comprueba la portada, el servidor y la base de datos (/api/salud) de cazaphish.com.
+# Si falla 3 veces seguidas con 45 s de margen, abre una incidencia «caída» que llega por correo; cuando vuelve, la cierra.
+name: Vigilancia
+
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+    inputs:
+      simular:
+        description: 'Simular una caída para probar el aviso (se abre y se cierra una incidencia)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: vigilancia
+  cancel-in-progress: false
+
+jobs:
+  comprobar:
+    name: Comprobar cazaphish.com
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Comprobar
+        id: c
+        env:
+          SIMULAR: ${{ inputs.simular }}
+        run: |
+          base="https://cazaphish.com"
+          if [ "$SIMULAR" = "true" ]; then base="https://cazaphish.com/__simulacro-de-caida"; fi
+          ua="Mozilla/5.0 (compatible; CazaPhish-vigilancia; +https://github.com/Martinezg-dev/cazaphish-espejo)"
+          probar() {
+            portada=$(curl -sS -o /tmp/portada.html -w '%{http_code} %{time_total}' --max-time 20 -A "$ua" "$base/" 2>&1 || true)
+            salud=$(curl -sS -o /tmp/salud.json -w '%{http_code} %{time_total}' --max-time 20 -A "$ua" "$base/api/salud" 2>&1 || true)
+            echo "portada: $portada · salud: $salud · $(head -c 80 /tmp/salud.json 2>/dev/null)"
+            [ "${portada%% *}" = "200" ] && grep -q "CazaPhish" /tmp/portada.html && [ "${salud%% *}" = "200" ] && grep -q '"ok":true' /tmp/salud.json
+          }
+          estado=caida
+          for i in 1 2 3; do
+            if probar; then estado=ok; break; fi
+            [ $i -lt 3 ] && sleep 45
+          done
+          echo "estado=$estado" >> "$GITHUB_OUTPUT"
+          { echo "Portada: $portada"; echo "Servidor y base de datos (/api/salud): $salud"; echo "Respuesta: $(head -c 200 /tmp/salud.json 2>/dev/null)"; } > /tmp/detalle.txt
+          echo "Estado: $estado"
+      - name: Avisar o cerrar el aviso
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ESTADO: ${{ steps.c.outputs.estado }}
+          SIMULAR: ${{ inputs.simular }}
+          REPO: ${{ github.repository }}
+        run: |
+          hora=$(TZ=Europe/Madrid date '+%d/%m/%Y %H:%M')
+          gh label create caida --color B60205 --description "cazaphish.com no responde" -R "$REPO" 2>/dev/null || true
+          abierta=$(gh issue list -R "$REPO" --label caida --state open --json number -q '.[0].number')
+          if [ "$ESTADO" = "caida" ]; then
+            if [ -z "$abierta" ]; then
+              titulo="cazaphish.com no responde ($hora)"; [ "$SIMULAR" = "true" ] && titulo="Prueba del aviso de caída ($hora)"
+              { echo "@Martinezg-dev La vigilancia no consigue abrir cazaphish.com desde fuera de España (3 intentos en 1,5 minutos)."; echo; echo '```'; cat /tmp/detalle.txt; echo '```'; echo; echo "Como se comprueba desde fuera de España, no es un bloqueo del fútbol: la web no responde para nadie. Mira Cloudflare (Workers & Pages → cazaphish → Deployments) y, si hace falta, vuelve a la versión anterior (Rollback). Mientras tanto, la copia de emergencia sigue en https://espejo.cazaphish.com"; [ "$SIMULAR" = "true" ] && { echo; echo "_Esto es una prueba: se cerrará sola en unos segundos._"; }; } > /tmp/cuerpo.md
+              n=$(gh issue create -R "$REPO" --title "$titulo" --label caida --body-file /tmp/cuerpo.md | grep -o '[0-9]*$')
+              echo "Incidencia abierta: #$n"
+              if [ "$SIMULAR" = "true" ]; then sleep 20; gh issue close "$n" -R "$REPO" --comment "Prueba terminada: el aviso funciona. ($hora)"; fi
+            else
+              echo "Ya hay una incidencia abierta (#$abierta)."
+            fi
+          elif [ -n "$abierta" ]; then
+            gh issue close "$abierta" -R "$REPO" --comment "✅ cazaphish.com vuelve a responder ($hora)."
+            echo "Incidencia #$abierta cerrada."
+          fi
