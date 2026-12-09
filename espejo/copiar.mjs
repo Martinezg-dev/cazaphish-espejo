@@ -1,12 +1,13 @@
 // Copia la web pública de CazaPhish para publicarla en espejo.cazaphish.com (GitHub Pages).
-// - Lee la lista de archivos de https://cazaphish.pages.dev/espejo-archivos.txt (la genera la publicación de la web).
+// - Lee la lista de archivos de https://cazaphish.com/espejo-archivos.txt (la genera la publicación de la web).
+//   Desde el 9 dic 2026 cazaphish.pages.dev redirige a cazaphish.com (para que nadie se salte las reglas de seguridad del dominio).
 // - Descarga cada archivo; si falla la lista o más del 2 % de los archivos, se para sin publicar (se queda la copia anterior).
 // - En cada página añade: noindex (para no duplicar en Google) y la misma política de seguridad (CSP) que cazaphish.com.
 // - robots.txt que no deja indexar, sin sitemap, y el dominio propio (CNAME).
 import fs from 'node:fs';
 import path from 'node:path';
 
-const ORIGEN = process.env.ORIGEN || 'https://cazaphish.pages.dev';
+const ORIGEN = process.env.ORIGEN || 'https://cazaphish.com';
 const DOMINIO = 'espejo.cazaphish.com';
 const SALIDA = path.resolve(process.argv[2] || '_site');
 const UA = 'Mozilla/5.0 (compatible; CazaPhish-espejo; +https://github.com/Martinezg-dev/cazaphish-espejo)';
